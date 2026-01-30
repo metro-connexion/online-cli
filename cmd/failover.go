@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -424,6 +425,131 @@ var failoverTerminateCmd = &cobra.Command{
 	},
 }
 
+var failoverOrderCmd = &cobra.Command{
+	Use:   "order [server-id]",
+	Short: "Order a new failover IP for a server",
+	Long: `Order a new failover IP and assign it to the specified server.
+
+The server ID is required. You can find your server ID using:
+  online-cli server list
+
+After ordering, the failover IP will be automatically assigned to the server.
+Use --destination to route it to a specific IP address of the server.
+
+Example:
+  online-cli failover order 12345
+  online-cli failover order 12345 --destination 1.2.3.4`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		serverID, err := strconv.ParseInt(args[0], 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid server ID: %s", args[0])
+		}
+
+		destination, _ := cmd.Flags().GetString("destination")
+		if destination != "" && net.ParseIP(destination) == nil {
+			return fmt.Errorf("invalid destination IP address: %s", destination)
+		}
+
+		client, err := getClient()
+		if err != nil {
+			return err
+		}
+
+		// Get server info to display confirmation
+		server, err := client.GetServer(serverID)
+		if err != nil {
+			return fmt.Errorf("failed to get server info: %w", err)
+		}
+
+		fmt.Printf("Server: %s (ID: %d)\n", server.Hostname, server.ID)
+		fmt.Printf("Datacenter: %s\n", server.Datacenter)
+
+		if !confirmAction("Order a new failover IP for this server?") {
+			formatter.PrintMessage("Cancelled")
+			return nil
+		}
+
+		formatter.PrintMessage("Ordering failover IP...")
+
+		ip, err := client.OrderFailoverIP(serverID)
+		if err != nil {
+			return fmt.Errorf("failed to order failover IP: %w", err)
+		}
+
+		formatter.PrintSuccess("Failover IP ordered: %s", ip.Address)
+
+		// If destination specified, assign it
+		if destination != "" {
+			formatter.PrintMessage("Assigning to %s...", destination)
+			if err := client.EditFailoverIP(ip.Address, destination); err != nil {
+				formatter.PrintWarning("Failed to assign IP to destination: %v", err)
+				formatter.PrintMessage("You can manually assign it using: online-cli failover assign %s %s", ip.Address, destination)
+			} else {
+				formatter.PrintSuccess("Failover IP %s assigned to %s", ip.Address, destination)
+			}
+		}
+
+		return formatter.Print(ip)
+	},
+}
+
+var failoverReverseCmd = &cobra.Command{
+	Use:     "reverse [failover-ip] [hostname]",
+	Aliases: []string{"ptr"},
+	Short:   "Set the PTR (reverse DNS) record for a failover IP",
+	Long: `Set the PTR (reverse DNS) record for a failover IP address.
+
+The hostname must be a valid FQDN (fully qualified domain name).
+Note: The hostname should already have a corresponding A record pointing to this IP.
+
+Examples:
+  online-cli failover reverse 1.2.3.4 server.example.com
+  online-cli failover ptr 1.2.3.4 mail.example.com`,
+	Args: cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		address := args[0]
+		reverse := args[1]
+
+		if net.ParseIP(address) == nil {
+			return fmt.Errorf("invalid IP address: %s", address)
+		}
+
+		// Basic validation for hostname
+		if !strings.Contains(reverse, ".") {
+			return fmt.Errorf("invalid hostname: %s (must be a fully qualified domain name)", reverse)
+		}
+
+		client, err := getClient()
+		if err != nil {
+			return err
+		}
+
+		// Get current IP info
+		ip, err := client.GetIPInfo(address)
+		if err != nil {
+			return fmt.Errorf("failed to get IP info: %w", err)
+		}
+
+		if ip.Reverse != "" {
+			fmt.Printf("Current PTR: %s\n", ip.Reverse)
+		}
+		fmt.Printf("New PTR: %s\n", reverse)
+
+		if !confirmAction(fmt.Sprintf("Set PTR record for %s to %s?", address, reverse)) {
+			formatter.PrintMessage("Cancelled")
+			return nil
+		}
+
+		if err := client.SetFailoverReverse(address, reverse); err != nil {
+			return fmt.Errorf("failed to set PTR record: %w", err)
+		}
+
+		formatter.PrintSuccess("PTR record for %s set to %s", address, reverse)
+		return nil
+	},
+}
+
 var failoverBatchAssignCmd = &cobra.Command{
 	Use:   "batch-assign",
 	Short: "Batch assign multiple failover IPs",
@@ -635,6 +761,13 @@ func init() {
 
 	// Terminate
 	failoverCmd.AddCommand(failoverTerminateCmd)
+
+	// Order
+	failoverCmd.AddCommand(failoverOrderCmd)
+	failoverOrderCmd.Flags().String("destination", "", "Destination IP to route the failover IP to after ordering")
+
+	// Reverse DNS (PTR)
+	failoverCmd.AddCommand(failoverReverseCmd)
 
 	// Batch operations
 	failoverCmd.AddCommand(failoverBatchAssignCmd)

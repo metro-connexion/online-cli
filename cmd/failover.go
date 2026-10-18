@@ -463,7 +463,7 @@ Example:
 		}
 
 		fmt.Printf("Server: %s (ID: %d)\n", server.Hostname, server.ID)
-		fmt.Printf("Datacenter: %s\n", server.Datacenter)
+		fmt.Printf("Datacenter: %s\n", server.Location.Datacenter)
 
 		if !confirmAction("Order a new failover IP for this server?") {
 			formatter.PrintMessage("Cancelled")

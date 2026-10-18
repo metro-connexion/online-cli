@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // ListServers retrieves all servers
@@ -31,18 +32,26 @@ func (c *Client) UpdateServerHostname(serverID int64, hostname string) error {
 	return c.Put(fmt.Sprintf("/server/%d", serverID), body, nil)
 }
 
-// RebootServer reboots a server
-func (c *Client) RebootServer(serverID int64, reason string) error {
+// powerForm builds the optional reason/email form shared by reboot and shutdown
+func powerForm(reason, email string) url.Values {
 	data := url.Values{}
 	if reason != "" {
 		data.Set("reason", reason)
 	}
-	return c.PostForm(fmt.Sprintf("/server/reboot/%d", serverID), data, nil)
+	if email != "" {
+		data.Set("email", email)
+	}
+	return data
+}
+
+// RebootServer reboots a server
+func (c *Client) RebootServer(serverID int64, reason, email string) error {
+	return c.PostForm(fmt.Sprintf("/server/reboot/%d", serverID), powerForm(reason, email), nil)
 }
 
 // ShutdownServer performs a graceful shutdown
-func (c *Client) ShutdownServer(serverID int64) error {
-	return c.Post(fmt.Sprintf("/server/shutdown/%d", serverID), nil, nil)
+func (c *Client) ShutdownServer(serverID int64, reason, email string) error {
+	return c.PostForm(fmt.Sprintf("/server/shutdown/%d", serverID), powerForm(reason, email), nil)
 }
 
 // BootNormal boots server in normal mode
@@ -51,9 +60,12 @@ func (c *Client) BootNormal(serverID int64) error {
 }
 
 // BootRescue boots server in rescue mode
-func (c *Client) BootRescue(serverID int64, image string) error {
+func (c *Client) BootRescue(serverID int64, image string, staffAccess bool) error {
 	data := url.Values{}
 	data.Set("image", image)
+	if staffAccess {
+		data.Set("staff_access", "true")
+	}
 	return c.PostForm(fmt.Sprintf("/server/boot/rescue/%d", serverID), data, nil)
 }
 
@@ -84,15 +96,26 @@ func (c *Client) GetBMCSession(serverID int64) (*BMCSession, error) {
 	return &session, nil
 }
 
-// CreateBMCSession creates a new BMC session
+// CreateBMCSession creates a new BMC session. The POST only returns a session
+// key; the URL and credentials appear on GET once the session is ready, so
+// poll until then.
 func (c *Client) CreateBMCSession(serverID int64, ip string) (*BMCSession, error) {
 	data := url.Values{}
 	data.Set("ip", ip)
-	var session BMCSession
-	if err := c.PostForm(fmt.Sprintf("/server/bmc/session/%d", serverID), data, &session); err != nil {
+	if err := c.PostForm(fmt.Sprintf("/server/bmc/session/%d", serverID), data, nil); err != nil {
 		return nil, err
 	}
-	return &session, nil
+	for i := 0; i < 30; i++ {
+		session, err := c.GetBMCSession(serverID)
+		if err != nil {
+			return nil, err
+		}
+		if session.URL != "" {
+			return session, nil
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return nil, fmt.Errorf("BMC session not ready after 60s, retry with 'server bmc get'")
 }
 
 // CloseBMCSession closes a BMC session

@@ -27,7 +27,8 @@ var serverListCmd = &cobra.Command{
 			ID         int64
 			Hostname   string
 			Offer      string
-			Status     string
+			Power      string
+			BootMode   string
 			Datacenter string
 		}
 
@@ -54,8 +55,9 @@ var serverListCmd = &cobra.Command{
 						ID:         srv.ID,
 						Hostname:   srv.Hostname,
 						Offer:      srv.Offer,
-						Status:     srv.Status,
-						Datacenter: srv.Datacenter,
+						Power:      srv.Power,
+						BootMode:   srv.BootMode,
+						Datacenter: srv.Location.Datacenter,
 					})
 				}
 			}
@@ -86,8 +88,9 @@ var serverListCmd = &cobra.Command{
 					ID:         srv.ID,
 					Hostname:   srv.Hostname,
 					Offer:      srv.Offer,
-					Status:     srv.Status,
-					Datacenter: srv.Datacenter,
+					Power:      srv.Power,
+					BootMode:   srv.BootMode,
+					Datacenter: srv.Location.Datacenter,
 				})
 			}
 		}
@@ -97,7 +100,7 @@ var serverListCmd = &cobra.Command{
 			return nil
 		}
 
-		headers := []string{"ACCOUNT", "ID", "HOSTNAME", "OFFER", "STATUS", "DATACENTER"}
+		headers := []string{"ACCOUNT", "ID", "HOSTNAME", "OFFER", "POWER", "BOOT", "DATACENTER"}
 		var rows [][]string
 		for _, s := range servers {
 			rows = append(rows, []string{
@@ -105,7 +108,8 @@ var serverListCmd = &cobra.Command{
 				fmt.Sprintf("%d", s.ID),
 				s.Hostname,
 				s.Offer,
-				s.Status,
+				s.Power,
+				s.BootMode,
 				s.Datacenter,
 			})
 		}
@@ -149,6 +153,7 @@ var serverRebootCmd = &cobra.Command{
 		}
 
 		reason, _ := cmd.Flags().GetString("reason")
+		email, _ := cmd.Flags().GetString("email")
 
 		if !confirmAction(fmt.Sprintf("Are you sure you want to reboot server %d?", serverID)) {
 			formatter.PrintMessage("Cancelled")
@@ -160,7 +165,7 @@ var serverRebootCmd = &cobra.Command{
 			return err
 		}
 
-		if err := client.RebootServer(serverID, reason); err != nil {
+		if err := client.RebootServer(serverID, reason, email); err != nil {
 			return fmt.Errorf("failed to reboot server: %w", err)
 		}
 
@@ -179,6 +184,9 @@ var serverShutdownCmd = &cobra.Command{
 			return fmt.Errorf("invalid server ID: %s", args[0])
 		}
 
+		reason, _ := cmd.Flags().GetString("reason")
+		email, _ := cmd.Flags().GetString("email")
+
 		if !confirmAction(fmt.Sprintf("Are you sure you want to shutdown server %d?", serverID)) {
 			formatter.PrintMessage("Cancelled")
 			return nil
@@ -189,7 +197,7 @@ var serverShutdownCmd = &cobra.Command{
 			return err
 		}
 
-		if err := client.ShutdownServer(serverID); err != nil {
+		if err := client.ShutdownServer(serverID, reason, email); err != nil {
 			return fmt.Errorf("failed to shutdown server: %w", err)
 		}
 
@@ -239,6 +247,7 @@ var serverBootRescueCmd = &cobra.Command{
 		}
 
 		image, _ := cmd.Flags().GetString("image")
+		staffAccess, _ := cmd.Flags().GetBool("staff-access")
 
 		client, err := getClient()
 		if err != nil {
@@ -263,7 +272,7 @@ var serverBootRescueCmd = &cobra.Command{
 			return fmt.Errorf("please specify an image with --image")
 		}
 
-		if err := client.BootRescue(serverID, image); err != nil {
+		if err := client.BootRescue(serverID, image, staffAccess); err != nil {
 			return fmt.Errorf("failed to boot server in rescue mode: %w", err)
 		}
 
@@ -745,15 +754,19 @@ func init() {
 	// Server reboot
 	serverCmd.AddCommand(serverRebootCmd)
 	serverRebootCmd.Flags().String("reason", "", "Reason for reboot")
+	serverRebootCmd.Flags().String("email", "", "E-mail address to notify")
 
 	// Server shutdown
 	serverCmd.AddCommand(serverShutdownCmd)
+	serverShutdownCmd.Flags().String("reason", "", "Reason for shutdown")
+	serverShutdownCmd.Flags().String("email", "", "E-mail address to notify")
 
 	// Server boot commands
 	serverCmd.AddCommand(serverBootCmd)
 	serverBootCmd.AddCommand(serverBootNormalCmd)
 	serverBootCmd.AddCommand(serverBootRescueCmd)
 	serverBootRescueCmd.Flags().String("image", "", "Rescue image to use")
+	serverBootRescueCmd.Flags().Bool("staff-access", false, "Allow Scaleway staff to connect while in rescue")
 
 	// Server rescue images
 	serverCmd.AddCommand(serverRescueImagesCmd)

@@ -1,6 +1,11 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // User represents user account information
 type User struct {
@@ -14,24 +19,57 @@ type User struct {
 
 // Server represents a server
 type Server struct {
-	ID           int64    `json:"id"`
-	Hostname     string   `json:"hostname"`
-	Offer        string   `json:"offer"`
-	Status       string   `json:"status"`
-	Datacenter   string   `json:"datacenter"`
-	BootMode     string   `json:"boot_mode"`
-	PowerStatus  string   `json:"power_status"`
-	IP           []IP     `json:"ip,omitempty"`
-	InterfaceMAC string   `json:"interface_mac,omitempty"`
-	Contacts     Contacts `json:"contacts,omitempty"`
-	Disks        []Disk   `json:"disks,omitempty"`
-	Location     Location `json:"location,omitempty"`
+	ID                  int64    `json:"id"`
+	Hostname            string   `json:"hostname"`
+	Offer               string   `json:"offer"`
+	OS                  ServerOS `json:"os"`
+	Power               string   `json:"power"` // ON, OFF
+	BootMode            string   `json:"boot_mode"`
+	LastReboot          string   `json:"last_reboot,omitempty"`
+	InstallStatus       string   `json:"install_status"`
+	AntiDDoS            bool     `json:"anti_ddos"`
+	HardwareWatch       bool     `json:"hardware_watch"`
+	ProactiveMonitoring bool     `json:"proactive_monitoring"`
+	Support             string   `json:"support,omitempty"`
+	Abuse               string   `json:"abuse,omitempty"`
+	IP                  []IP     `json:"ip,omitempty"`
+	Contacts            Contacts `json:"contacts,omitempty"`
+	Disks               []Ref    `json:"disks,omitempty"`
+	Location            Location `json:"location,omitempty"`
+}
+
+// ServerOS represents the installed operating system
+type ServerOS struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// Ref is an API reference to another resource (e.g. a disk)
+type Ref struct {
+	Ref string `json:"$ref"`
 }
 
 // ServerLink represents a link to a server in list responses
 type ServerLink struct {
 	ID   int64  `json:"id"`
 	Link string `json:"link"`
+}
+
+// UnmarshalJSON accepts either a bare URI string ("/api/v1/server/4242"),
+// which is what the API actually returns, or an object with id/link fields.
+func (s *ServerLink) UnmarshalJSON(b []byte) error {
+	var uri string
+	if err := json.Unmarshal(b, &uri); err == nil {
+		s.Link = uri
+		id, err := strconv.ParseInt(uri[strings.LastIndex(uri, "/")+1:], 10, 64)
+		if err != nil {
+			return err
+		}
+		s.ID = id
+		return nil
+	}
+	type plain ServerLink
+	return json.Unmarshal(b, (*plain)(s))
 }
 
 // IP represents an IP address
@@ -41,6 +79,7 @@ type IP struct {
 	Reverse     string `json:"reverse,omitempty"`
 	MAC         string `json:"mac,omitempty"`
 	Switch      string `json:"switch,omitempty"`
+	SwitchPort  string `json:"switch_port_state,omitempty"`
 	Destination string `json:"destination,omitempty"`
 }
 
@@ -62,22 +101,22 @@ type Disk struct {
 type Location struct {
 	Datacenter string `json:"datacenter"`
 	Room       string `json:"room"`
-	Bay        string `json:"bay"`
+	Rack       string `json:"rack"`
 	Block      string `json:"block"`
 	Position   int    `json:"position"`
 }
 
 // FailoverIP represents a failover IP address
 type FailoverIP struct {
-	Address      string `json:"address"`
-	Type         string `json:"type"`
-	Reverse      string `json:"reverse,omitempty"`
-	MAC          string `json:"mac,omitempty"`
-	Destination  string `json:"destination,omitempty"`
-	ServerID     int64  `json:"server_id,omitempty"`
-	ServerName   string `json:"server_name,omitempty"`
-	Status       string `json:"status,omitempty"`
-	Datacenter   string `json:"datacenter,omitempty"`
+	Address      string   `json:"address"`
+	Type         string   `json:"type"`
+	Reverse      string   `json:"reverse,omitempty"`
+	MAC          string   `json:"mac,omitempty"`
+	Destination  string   `json:"destination,omitempty"`
+	ServerID     int64    `json:"server_id,omitempty"`
+	ServerName   string   `json:"server_name,omitempty"`
+	Status       string   `json:"status,omitempty"`
+	Datacenter   string   `json:"datacenter,omitempty"`
 	Destinations []string `json:"destinations,omitempty"` // Available destinations
 }
 
@@ -114,10 +153,10 @@ type DomainVersion struct {
 // DNSRecord represents a DNS resource record
 type DNSRecord struct {
 	ID       int64  `json:"id,omitempty"`
-	Name     string `json:"name"`     // subdomain or @ for root
-	Type     string `json:"type"`     // A, AAAA, CNAME, MX, TXT, NS, SRV, etc.
-	TTL      int    `json:"ttl"`      // Time to live in seconds
-	Data     string `json:"data"`     // Record value
+	Name     string `json:"name"`               // subdomain or @ for root
+	Type     string `json:"type"`               // A, AAAA, CNAME, MX, TXT, NS, SRV, etc.
+	TTL      int    `json:"ttl"`                // Time to live in seconds
+	Data     string `json:"data"`               // Record value
 	Priority int    `json:"priority,omitempty"` // For MX and SRV records
 	Aux      int    `json:"aux,omitempty"`      // Additional data (e.g., MX priority)
 }
@@ -185,16 +224,29 @@ type ACL struct {
 
 // BMCSession represents a BMC/IPMI session
 type BMCSession struct {
-	Login    string `json:"login"`
-	Password string `json:"password"`
-	IP       string `json:"ip"`
-	URL      string `json:"url"`
+	Status     string `json:"status,omitempty"`
+	URL        string `json:"url"`
+	Login      string `json:"login"`
+	Password   string `json:"password"`
+	Expiration string `json:"expiration,omitempty"`
 }
 
 // RescueImage represents a rescue boot image
 type RescueImage struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// UnmarshalJSON accepts either a bare image identifier string, which is what
+// the API actually returns, or an object with id/name fields.
+func (r *RescueImage) UnmarshalJSON(b []byte) error {
+	var id string
+	if err := json.Unmarshal(b, &id); err == nil {
+		r.ID, r.Name = id, id
+		return nil
+	}
+	type plain RescueImage
+	return json.Unmarshal(b, (*plain)(r))
 }
 
 // OperatingSystem represents an available OS for installation
@@ -225,13 +277,13 @@ type DDoSAlert struct {
 
 // AbuseReport represents an abuse report
 type AbuseReport struct {
-	ID        int64     `json:"id"`
-	Date      time.Time `json:"date"`
-	Sender    string    `json:"sender"`
-	Subject   string    `json:"subject"`
-	Status    string    `json:"status"`
-	Service   string    `json:"service"`
-	ServerID  int64     `json:"server_id,omitempty"`
+	ID       int64     `json:"id"`
+	Date     time.Time `json:"date"`
+	Sender   string    `json:"sender"`
+	Subject  string    `json:"subject"`
+	Status   string    `json:"status"`
+	Service  string    `json:"service"`
+	ServerID int64     `json:"server_id,omitempty"`
 }
 
 // RPNGroup represents an RPN group
@@ -287,15 +339,15 @@ type ServerProduct struct {
 
 // DiskInfo represents detailed disk information
 type DiskInfo struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Capacity  int64  `json:"capacity"`
-	Type      string `json:"type"`
-	Model     string `json:"model,omitempty"`
-	Serial    string `json:"serial,omitempty"`
-	Firmware  string `json:"firmware,omitempty"`
-	Smart     string `json:"smart,omitempty"`
-	ServerID  int64  `json:"server_id,omitempty"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Capacity int64  `json:"capacity"`
+	Type     string `json:"type"`
+	Model    string `json:"model,omitempty"`
+	Serial   string `json:"serial,omitempty"`
+	Firmware string `json:"firmware,omitempty"`
+	Smart    string `json:"smart,omitempty"`
+	ServerID int64  `json:"server_id,omitempty"`
 }
 
 // RAIDController represents RAID controller information
@@ -308,11 +360,11 @@ type RAIDController struct {
 
 // RPNv2Group represents an RPN v2 group
 type RPNv2Group struct {
-	ID            int64        `json:"id"`
-	Name          string       `json:"name"`
-	Description   string       `json:"description,omitempty"`
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description,omitempty"`
 	Members       []RPNv2Member `json:"members,omitempty"`
-	Compatibility bool         `json:"compatibility,omitempty"`
+	Compatibility bool          `json:"compatibility,omitempty"`
 }
 
 // RPNv2Member represents a member of an RPN v2 group
@@ -326,63 +378,63 @@ type RPNv2Member struct {
 
 // StorageRsync represents RPN rsync backup storage
 type StorageRsync struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Server   string `json:"server"`
-	Login    string `json:"login"`
-	Quota    int64  `json:"quota"`
-	Usage    int64  `json:"usage"`
-	Status   string `json:"status"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Server string `json:"server"`
+	Login  string `json:"login"`
+	Quota  int64  `json:"quota"`
+	Usage  int64  `json:"usage"`
+	Status string `json:"status"`
 }
 
 // StorageSAN represents RPN SAN storage
 type StorageSAN struct {
-	ID          int64   `json:"id"`
-	Name        string  `json:"name"`
-	Datacenter  string  `json:"datacenter"`
-	Capacity    int64   `json:"capacity"`
-	Usage       int64   `json:"usage"`
-	Servers     []int64 `json:"servers,omitempty"`
-	Status      string  `json:"status"`
+	ID         int64   `json:"id"`
+	Name       string  `json:"name"`
+	Datacenter string  `json:"datacenter"`
+	Capacity   int64   `json:"capacity"`
+	Usage      int64   `json:"usage"`
+	Servers    []int64 `json:"servers,omitempty"`
+	Status     string  `json:"status"`
 }
 
 // Hosting represents a web hosting service
 type Hosting struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Offer      string    `json:"offer"`
-	Status     string    `json:"status"`
-	Quota      int64     `json:"quota"`
-	Usage      int64     `json:"usage"`
-	Domains    []string  `json:"domains,omitempty"`
-	CreatedAt  time.Time `json:"created_at,omitempty"`
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Offer     string    `json:"offer"`
+	Status    string    `json:"status"`
+	Quota     int64     `json:"quota"`
+	Usage     int64     `json:"usage"`
+	Domains   []string  `json:"domains,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
 }
 
 // HostingFTP represents an FTP account on a hosting
 type HostingFTP struct {
-	ID       int64  `json:"id"`
-	Login    string `json:"login"`
-	Path     string `json:"path"`
-	Status   string `json:"status"`
+	ID     int64  `json:"id"`
+	Login  string `json:"login"`
+	Path   string `json:"path"`
+	Status string `json:"status"`
 }
 
 // HostingDatabase represents a database on a hosting
 type HostingDatabase struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Type     string `json:"type"` // mysql, postgresql
-	Server   string `json:"server"`
-	User     string `json:"user"`
-	Status   string `json:"status"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Type   string `json:"type"` // mysql, postgresql
+	Server string `json:"server"`
+	User   string `json:"user"`
+	Status string `json:"status"`
 }
 
 // HostingEmail represents an email account on a hosting
 type HostingEmail struct {
-	ID       int64  `json:"id"`
-	Address  string `json:"address"`
-	Quota    int64  `json:"quota"`
-	Usage    int64  `json:"usage"`
-	Status   string `json:"status"`
+	ID      int64  `json:"id"`
+	Address string `json:"address"`
+	Quota   int64  `json:"quota"`
+	Usage   int64  `json:"usage"`
+	Status  string `json:"status"`
 }
 
 // HostingEmailForward represents an email forward
@@ -394,19 +446,19 @@ type HostingEmailForward struct {
 
 // HostingDomain represents a domain linked to a hosting
 type HostingDomain struct {
-	ID         int64  `json:"id"`
-	Domain     string `json:"domain"`
-	Path       string `json:"path"`
-	SSL        bool   `json:"ssl"`
-	Status     string `json:"status"`
+	ID     int64  `json:"id"`
+	Domain string `json:"domain"`
+	Path   string `json:"path"`
+	SSL    bool   `json:"ssl"`
+	Status string `json:"status"`
 }
 
 // HostingSubdomain represents a subdomain on a hosting
 type HostingSubdomain struct {
-	ID         int64  `json:"id"`
-	Subdomain  string `json:"subdomain"`
-	Path       string `json:"path"`
-	Status     string `json:"status"`
+	ID        int64  `json:"id"`
+	Subdomain string `json:"subdomain"`
+	Path      string `json:"path"`
+	Status    string `json:"status"`
 }
 
 // HostingTask represents a scheduled task (cron) on a hosting
@@ -419,14 +471,14 @@ type HostingTask struct {
 
 // DediboxPlan represents an available dedicated server plan
 type DediboxPlan struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	CPU          string   `json:"cpu"`
-	RAM          string   `json:"ram"`
-	Disks        string   `json:"disks"`
-	Bandwidth    string   `json:"bandwidth"`
-	Price        float64  `json:"price"`
-	Datacenters  []string `json:"datacenters,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	CPU         string   `json:"cpu"`
+	RAM         string   `json:"ram"`
+	Disks       string   `json:"disks"`
+	Bandwidth   string   `json:"bandwidth"`
+	Price       float64  `json:"price"`
+	Datacenters []string `json:"datacenters,omitempty"`
 }
 
 // DediboxAvailability represents datacenter availability for a plan
@@ -445,9 +497,9 @@ type DediboxOption struct {
 
 // DediboxOrder represents a server order request
 type DediboxOrder struct {
-	PlanID      string `json:"plan_id"`
-	Datacenter  string `json:"datacenter"`
-	Hostname    string `json:"hostname,omitempty"`
-	SSHKeyID    int64  `json:"ssh_key_id,omitempty"`
-	Options     []string `json:"options,omitempty"`
+	PlanID     string   `json:"plan_id"`
+	Datacenter string   `json:"datacenter"`
+	Hostname   string   `json:"hostname,omitempty"`
+	SSHKeyID   int64    `json:"ssh_key_id,omitempty"`
+	Options    []string `json:"options,omitempty"`
 }
